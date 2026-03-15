@@ -7,10 +7,11 @@ const INTENSITY_LEVELS = [
   { id: 'heavy', label: 'Сильная', emoji: '···' },
   { id: 'rigid', label: 'Жёсткая', emoji: '▬' },
   { id: 'soft', label: 'Мягкая', emoji: '○' },
-  { id: 'notification', label: 'Усиленная', emoji: '⚠' },
 ]
 
-// Прямой доступ к HapticFeedback — важно вызывать синхронно в обработчике жеста
+// API Telegram поддерживает только короткие импульсы (impact/notification).
+// Для постоянной вибрации при удержании — Vibration API (navigator.vibrate).
+
 function getHaptic() {
   return typeof window !== 'undefined' && window.Telegram?.WebApp?.HapticFeedback
     ? window.Telegram.WebApp.HapticFeedback
@@ -20,50 +21,54 @@ function getHaptic() {
 function App() {
   const [intensity, setIntensity] = useState('medium')
   const [isActive, setIsActive] = useState(false)
-  const intervalRef = useRef(null)
   const intensityRef = useRef(intensity)
   intensityRef.current = intensity
 
-  const triggerVibration = useCallback(() => {
+  // Короткий импульс через Telegram API (при тапе)
+  const triggerTapHaptic = useCallback(() => {
     const haptic = getHaptic()
     const style = intensityRef.current
-    if (haptic) {
+    if (haptic?.impactOccurred) {
       try {
-        if (style === 'notification') {
-          haptic.notificationOccurred?.('warning')
-        } else {
-          haptic.impactOccurred(style)
-        }
-      } catch (e) {
+        haptic.impactOccurred(style)
+      } catch {
         haptic.notificationOccurred?.('warning')
       }
     } else if (navigator.vibrate) {
-      const durations = { light: 10, medium: 30, heavy: 50, rigid: 40, soft: 20, notification: 100 }
-      navigator.vibrate(durations[style] || 30)
+      const d = { light: 15, medium: 30, heavy: 50, rigid: 40, soft: 25 }
+      navigator.vibrate(d[style] ?? 30)
+    }
+  }, [])
+
+  // Постоянная вибрация при удержании — Vibration API (до 60 сек, останавливается при отпускании)
+  const startContinuousVibration = useCallback(() => {
+    if (!navigator.vibrate) return
+    navigator.vibrate(60000) // 60 сек — остановим при отпускании через vibrate(0)
+  }, [])
+
+  const stopVibration = useCallback(() => {
+    if (navigator.vibrate) {
+      navigator.vibrate(0)
     }
   }, [])
 
   const handlePressStart = useCallback((e) => {
     e?.preventDefault?.()
     setIsActive(true)
-    triggerVibration()
-    // Интервал 400мс — слишком частые вызовы могут блокироваться на Android
-    intervalRef.current = setInterval(triggerVibration, 400)
-  }, [triggerVibration])
+    triggerTapHaptic()
+    startContinuousVibration()
+  }, [triggerTapHaptic, startContinuousVibration])
 
   const handlePressEnd = useCallback((e) => {
     e?.preventDefault?.()
     setIsActive(false)
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current)
-      intervalRef.current = null
-    }
-  }, [])
+    stopVibration()
+  }, [stopVibration])
 
   const handleClick = useCallback((e) => {
     e?.preventDefault?.()
-    triggerVibration()
-  }, [triggerVibration])
+    triggerTapHaptic()
+  }, [triggerTapHaptic])
 
   // Инициализация Telegram WebApp
   useEffect(() => {
@@ -119,7 +124,7 @@ function App() {
               onClick={() => {
                 setIntensity(level.id)
                 if (haptic?.selectionChanged) haptic.selectionChanged()
-                triggerVibration()
+                triggerTapHaptic()
               }}
             >
               <span className="intensity-emoji">{level.emoji}</span>
