@@ -7,41 +7,52 @@ const INTENSITY_LEVELS = [
   { id: 'heavy', label: 'Сильная', emoji: '···' },
   { id: 'rigid', label: 'Жёсткая', emoji: '▬' },
   { id: 'soft', label: 'Мягкая', emoji: '○' },
+  { id: 'notification', label: 'Усиленная', emoji: '⚠' },
 ]
+
+// Прямой доступ к HapticFeedback — важно вызывать синхронно в обработчике жеста
+function getHaptic() {
+  return typeof window !== 'undefined' && window.Telegram?.WebApp?.HapticFeedback
+    ? window.Telegram.WebApp.HapticFeedback
+    : null
+}
 
 function App() {
   const [intensity, setIntensity] = useState('medium')
   const [isActive, setIsActive] = useState(false)
   const intervalRef = useRef(null)
-
-  const getHapticFeedback = useCallback(() => {
-    if (typeof window !== 'undefined' && window.Telegram?.WebApp?.HapticFeedback) {
-      return window.Telegram.WebApp.HapticFeedback
-    }
-    return null
-  }, [])
+  const intensityRef = useRef(intensity)
+  intensityRef.current = intensity
 
   const triggerVibration = useCallback(() => {
-    const haptic = getHapticFeedback()
-    if (haptic?.impactOccurred) {
-      haptic.impactOccurred(intensity)
-    } else {
-      // Fallback: Web Vibration API (works in browser, not in Telegram)
-      if (navigator.vibrate) {
-        const durations = { light: 10, medium: 30, heavy: 50, rigid: 40, soft: 20 }
-        navigator.vibrate(durations[intensity] || 30)
+    const haptic = getHaptic()
+    const style = intensityRef.current
+    if (haptic) {
+      try {
+        if (style === 'notification') {
+          haptic.notificationOccurred?.('warning')
+        } else {
+          haptic.impactOccurred(style)
+        }
+      } catch (e) {
+        haptic.notificationOccurred?.('warning')
       }
+    } else if (navigator.vibrate) {
+      const durations = { light: 10, medium: 30, heavy: 50, rigid: 40, soft: 20, notification: 100 }
+      navigator.vibrate(durations[style] || 30)
     }
-  }, [intensity, getHapticFeedback])
+  }, [])
 
-  const handlePressStart = useCallback(() => {
+  const handlePressStart = useCallback((e) => {
+    e?.preventDefault?.()
     setIsActive(true)
     triggerVibration()
-    // Повторная вибрация при удержании (каждые 150мс)
-    intervalRef.current = setInterval(triggerVibration, 150)
+    // Интервал 400мс — слишком частые вызовы могут блокироваться на Android
+    intervalRef.current = setInterval(triggerVibration, 400)
   }, [triggerVibration])
 
-  const handlePressEnd = useCallback(() => {
+  const handlePressEnd = useCallback((e) => {
+    e?.preventDefault?.()
     setIsActive(false)
     if (intervalRef.current) {
       clearInterval(intervalRef.current)
@@ -49,7 +60,8 @@ function App() {
     }
   }, [])
 
-  const handleClick = useCallback(() => {
+  const handleClick = useCallback((e) => {
+    e?.preventDefault?.()
     triggerVibration()
   }, [triggerVibration])
 
@@ -61,7 +73,7 @@ function App() {
     }
   }, [])
 
-  const haptic = getHapticFeedback()
+  const haptic = getHaptic()
   const isSupported = !!haptic || !!navigator.vibrate
 
   return (
@@ -89,6 +101,11 @@ function App() {
 
         {!isSupported && (
           <p className="hint">Вибрация доступна в Telegram</p>
+        )}
+        {isSupported && (
+          <p className="hint hint-small">
+            На Android: Настройки → Звук → Вибрация при касании
+          </p>
         )}
       </main>
 
